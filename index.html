@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 简历优化助手</title>
+    <style>
+        /* 现代极简风设计 */
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; color: #333; line-height: 1.6; background-color: #f9fafb; }
+        .card { background: #fff; padding: 24px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        h1 { font-size: 24px; font-weight: 600; text-align: center; margin-bottom: 30px;}
+        label { display: block; font-weight: 500; margin-bottom: 8px; color: #555; }
+        textarea, input { width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 16px; font-size: 15px; outline: none; transition: border-color 0.2s;}
+        textarea:focus, input:focus { border-color: #000; }
+        button { background: #000; color: #fff; border: none; padding: 12px 24px; border-radius: 8px; cursor: pointer; font-size: 16px; font-weight: 500; width: 100%; transition: background 0.2s; }
+        button:hover { background: #333; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        
+        /* 聊天气泡样式 */
+        .chat-box { border: 1px solid #eee; border-radius: 8px; padding: 16px; min-height: 200px; max-height: 400px; overflow-y: auto; background: #fafafa; margin-bottom: 16px; }
+        .msg { margin-bottom: 16px; padding: 12px 16px; border-radius: 8px; max-width: 85%; line-height: 1.5; }
+        .msg-ai { background: #eef2ff; color: #1e40af; border-bottom-left-radius: 2px; }
+        .msg-user { background: #000; color: #fff; border-bottom-right-radius: 2px; margin-left: auto; }
+        .score-badge { display: inline-block; background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; margin-bottom: 8px;}
+    </style>
+</head>
+<body>
+
+    <h1>AI 简历精修实验室</h1>
+
+    <div class="card" id="init-section">
+        <label>目标岗位 JD (Job Description)</label>
+        <textarea id="jd-input" rows="4" placeholder="粘贴你需要投递的岗位JD..."></textarea>
+        
+        <label>原简历草稿 (工作经历/项目)</label>
+        <textarea id="draft-input" rows="4" placeholder="粘贴你目前的经历描述..."></textarea>
+        
+        <button id="start-btn" onclick="startProcess()">开始优化评估</button>
+    </div>
+
+    <div class="card" id="chat-section" style="display: none;">
+        <div id="score-display" class="score-badge">当前评估：计算中...</div>
+        <div class="chat-box" id="chat-box"></div>
+        
+        <div style="display: flex; gap: 10px;">
+            <input type="text" id="user-reply-input" placeholder="输入补充细节..." onkeypress="handleEnter(event)">
+            <button id="reply-btn" onclick="sendReply()" style="width: 100px;">发送</button>
+        </div>
+    </div>
+
+    <script>
+        let currentSessionId = "";
+
+        // 辅助函数：向聊天框添加消息
+        function appendMessage(role, text, isStream = false) {
+            const chatBox = document.getElementById('chat-box');
+            let msgDiv;
+            
+            if (isStream) {
+                // 如果是流式输出，复用最后一个AI消息框
+                msgDiv = chatBox.lastElementChild;
+                if (!msgDiv || !msgDiv.classList.contains('msg-ai')) {
+                    msgDiv = document.createElement('div');
+                    msgDiv.className = 'msg msg-ai';
+                    chatBox.appendChild(msgDiv);
+                }
+                msgDiv.innerText += text;
+            } else {
+                // 普通消息直接创建新框
+                msgDiv = document.createElement('div');
+                msgDiv.className = `msg msg-${role}`;
+                msgDiv.innerText = text;
+                chatBox.appendChild(msgDiv);
+            }
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        // 核心函数：读取流式数据的统一处理
+        async function handleStream(response) {
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
+
+            // 创建一个空白的AI气泡准备接收文字
+            appendMessage('ai', ''); 
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split('\n\n');
+                buffer = lines.pop(); // 最后一个可能不完整的包留到下次处理
+
+                for (let line of lines) {
+                    if (line.startsWith('data: ')) {
+                        // 👉 加入这行日志，按 F12 打开控制台，你能亲眼看到数据块是怎么一个个飞过来的
+                        console.log("收到数据块:", line); 
+                        
+                        const jsonStr = line.substring(6);
+                        try {
+                            const data = JSON.parse(jsonStr);
+                            currentSessionId = data.session_id; // 保存会话ID
+                            
+                            // 更新顶部分数
+                            document.getElementById('score-display').innerText = `当前匹配得分：${data.current_score} 分`;
+                            
+                            if (data.status === 'completed') {
+                                appendMessage('ai', "\n\n🎉 优化完成！最终版本：\n" + data.message, true);
+                                document.getElementById('user-reply-input').disabled = true;
+                                document.getElementById('reply-btn').disabled = true;
+                            } else {
+                                // 打字机效果拼接问题
+                                appendMessage('ai', data.chunk, true);
+                            }
+                        } catch (e) {
+                            console.error("JSON 解析错误", e, jsonStr);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 触发器1：启动优化
+        // 触发器1：启动优化 (升级版)
+        async function startProcess() {
+            const jd = document.getElementById('jd-input').value;
+            const draft = document.getElementById('draft-input').value;
+            
+            if(!jd || !draft) return alert("请先填写 JD 和草稿");
+
+            document.getElementById('start-btn').innerText = "引擎运转中...";
+            document.getElementById('start-btn').disabled = true;
+
+            try {
+                // 界面切换
+                document.getElementById('init-section').style.display = 'none';
+                document.getElementById('chat-section').style.display = 'block';
+                
+                // 【核心优化1】：消除沉默等待期的焦虑
+                appendMessage('ai', '🤔 评审官正在深度扫描 JD 与经历契合度，请耐心等待约 10-15 秒...');
+
+                const response = await fetch('http://127.0.0.1:8000/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jd_content: jd, initial_draft: draft })
+                });
+
+                // 【核心优化2】：根据 Http Header 判断大模型是否直接放行了
+                const contentType = response.headers.get("content-type");
+                
+                if (contentType && contentType.includes("application/json")) {
+                    // 场景A：分数达标，直接返回了普通 JSON
+                    const data = await response.json();
+                    document.getElementById('score-display').innerText = `当前匹配得分：${data.current_score} 分`;
+                    
+                    document.getElementById('chat-box').innerHTML = ''; // 清空等待提示
+                    appendMessage('ai', "🎉 太棒了，当前经历已高度匹配要求！最终优化版本：\n\n" + data.message);
+                    
+                    document.getElementById('user-reply-input').disabled = true;
+                    document.getElementById('reply-btn').disabled = true;
+                } else {
+                    // 场景B：分数未达标，开始接收流式追问
+                    document.getElementById('chat-box').innerHTML = ''; // 清空等待提示
+                    await handleStream(response);
+                }
+            } catch (err) {
+                console.error(err);
+                alert("网络请求失败，请按 F12 检查控制台报错！");
+            }
+        }
+
+        // 触发器2：用户回复
+        // 触发器2：用户回复 (升级版)
+        async function sendReply() {
+            const inputEl = document.getElementById('user-reply-input');
+            const answer = inputEl.value;
+            if (!answer || !currentSessionId) return;
+
+            // 1. 界面状态更新
+            appendMessage('user', answer);
+            inputEl.value = '';
+            document.getElementById('reply-btn').disabled = true;
+            
+            // 提示用户正在处理（消除焦虑）
+            const scoreDisplay = document.getElementById('score-display');
+            scoreDisplay.innerText = `🔄 正在融合新信息并重新评分，请稍候...`;
+
+            try {
+                const response = await fetch('http://127.0.0.1:8000/reply', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ session_id: currentSessionId, user_answer: answer })
+                });
+
+                // 【核心修复】：判断是“继续追问”还是“已经通过”
+                const contentType = response.headers.get("content-type");
+
+                if (contentType && contentType.includes("application/json")) {
+                    // 场景A：分数达标，后端直接返回了最终简历 JSON
+                    const data = await response.json();
+                    scoreDisplay.innerText = `✅ 评估完成！最终得分：${data.current_score}`;
+                    
+                    // 停顿一下再显示结果，更有仪式感
+                    setTimeout(() => {
+                        appendMessage('ai', "🎉 恭喜！经过补充，你的这段经历已经非常完美了。这是最终的 Markdown 版本：\n\n" + data.message);
+                    }, 500);
+
+                    inputEl.disabled = true;
+                    document.getElementById('reply-btn').disabled = true;
+                } else {
+                    // 场景B：分数仍未达标，继续走流式追问
+                    await handleStream(response);
+                }
+            } catch (err) {
+                console.error("Reply Error:", err);
+                appendMessage('ai', "❌ 抱歉，连接服务器失败，请检查后端是否正常运行。");
+            } finally {
+                document.getElementById('reply-btn').disabled = false;
+                inputEl.focus();
+            }
+        }
+
+        // 回车键发送
+        function handleEnter(e) {
+            if (e.key === 'Enter') sendReply();
+        }
+    </script>
+</body>
+</html>
